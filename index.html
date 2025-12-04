@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>贪吃蛇 V5.0: 混乱次元</title>
+    <style>
+        :root {
+            --bg-color: #050508;
+            --panel-bg: rgba(20, 10, 30, 0.98); /* 深紫调 */
+            --primary: #00f2ff;
+            --food: #ff0055;
+            --gold: #ffcc00;
+            --poison: #00ff66; /* 毒药绿 */
+            --portal: #b026ff; /* 传送紫 */
+            --laser-warn: #ffff00;
+            --laser-kill: #ff0000;
+            --text: #ffffff;
+        }
+
+        * { box-sizing: border-box; outline: none; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text);
+            font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            touch-action: none;
+            user-select: none;
+        }
+
+        /* --- HUD --- */
+        #hud-container {
+            position: absolute;
+            top: 0; width: 100%; padding: 10px 20px; z-index: 10;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.9), transparent);
+            pointer-events: none;
+            display: flex; flex-direction: column; gap: 5px;
+        }
+
+        .hud-row {
+            display: flex; justify-content: space-between; align-items: center;
+            max-width: 600px; margin: 0 auto; width: 100%;
+            font-weight: 800; text-transform: uppercase; font-size: 14px; text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+        }
+
+        /* 状态警告栏 (中毒/激光等) */
+        #alert-box {
+            text-align: center; height: 24px; font-size: 16px; font-weight: bold;
+            color: #fff; opacity: 0; transition: opacity 0.2s;
+            text-shadow: 0 0 10px red; letter-spacing: 2px;
+        }
+        #alert-box.visible { opacity: 1; animation: pulse 0.5s infinite alternate; }
+
+        @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.05); } }
+
+        /* 体力条 */
+        #stamina-bar-bg { width: 100%; max-width: 600px; height: 6px; background: #333; margin: 5px auto; border-radius: 3px; overflow: hidden; }
+        #stamina-bar { width: 100%; height: 100%; background: var(--gold); transform-origin: left; transition: transform 0.1s; }
+
+        /* --- 游戏画面 --- */
+        #game-viewport {
+            flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden;
+        }
+
+        canvas {
+            background-color: #0e0e14;
+            image-rendering: pixelated;
+            box-shadow: 0 0 60px rgba(176, 38, 255, 0.15); /* 紫色光晕 */
+            border-radius: 4px;
+            border: 2px solid #333;
+            transition: width 0.5s, height 0.5s;
+        }
+        
+        /* 屏幕震动特效 */
+        .shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+
+        /* --- 面板 --- */
+        .panel {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%) scale(0.9);
+            background: var(--panel-bg);
+            padding: 25px; border-radius: 16px; text-align: center;
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 20px 80px rgba(0,0,0,1);
+            width: 85%; max-width: 340px;
+            opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 100;
+        }
+        .panel.active { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%) scale(1); }
+
+        h2 { margin: 0 0 10px 0; color: var(--primary); font-size: 24px; text-shadow: 0 0 10px var(--primary); }
+        .score-big { font-size: 48px; color: white; margin: 10px 0; font-weight: 800; }
+        
+        button {
+            background: linear-gradient(135deg, #b026ff, #0077ff);
+            border: none; padding: 14px; width: 100%; color: white; font-size: 16px; font-weight: bold; border-radius: 8px; cursor: pointer; margin-top: 10px;
+            box-shadow: 0 4px 15px rgba(100, 0, 255, 0.4);
+        }
+        button:active { transform: scale(0.96); }
+
+        /* --- 控制器 --- */
+        #controls { padding-bottom: 20px; width: 100%; display: flex; justify-content: center; gap: 30px; z-index: 50; align-items: flex-end; }
+        .d-pad { display: grid; grid-template-areas: ". u ." "l d r"; gap: 10px; }
+        .btn {
+            width: 60px; height: 60px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); border-radius: 50%;
+            display: flex; align-items: center; justify-content: center; color: var(--primary); font-size: 24px; backdrop-filter: blur(5px);
+        }
+        .btn:active { background: rgba(0, 242, 255, 0.3); }
+        .dash-btn {
+            width: 70px; height: 70px; border-radius: 50%; background: rgba(255, 204, 0, 0.2); border: 1px solid var(--gold);
+            color: var(--gold); font-size: 28px; display: flex; align-items: center; justify-content: center;
+        }
+        .dash-btn:active { background: rgba(255, 204, 0, 0.5); transform: scale(0.95); }
+
+    </style>
+</head>
+<body>
+
+    <div id="hud-container">
+        <div class="hud-row">
+            <span>SCORE: <span id="score-val" style="color:var(--primary)">0</span></span>
+            <span>MAP: <span id="map-val">20</span></span>
+        </div>
+        <div id="alert-box">⚠️ LASER WARNING ⚠️</div>
+        <div id="stamina-bar-bg"><div id="stamina-bar"></div></div>
+    </div>
+
+    <div id="game-viewport">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <div id="start-panel" class="panel active">
+        <h2>CHAOS DIMENSION</h2>
+        <p style="color:#ccc; font-size:13px; line-height:1.6; text-align:left; margin-bottom:15px;">
+            🌀 <b>虫洞传送：</b> 紫色漩涡可以瞬间传送。<br>
+            ☠️ <b>死亡激光：</b> 躲避红色警戒线，否则被切断！<br>
+            🤢 <b>毒气陷阱：</b> 吃到绿色毒药，<b>方向反转 5秒</b>。<br>
+            ⚡ <b>能量冲刺：</b> 消耗体力进行加速。
+        </p>
+        <button onclick="Game.start()">开始挑战 (V5.0)</button>
+    </div>
+
+    <div id="over-panel" class="panel">
+        <h2 style="color: var(--food)">GAME OVER</h2>
+        <div class="score-big" id="final-score">0</div>
+        <p id="death-reason" style="color:#aaa;">未知</p>
+        <button onclick="Game.start()">再试一次</button>
+    </div>
+
+    <div id="controls">
+        <div class="d-pad">
+            <div class="btn" style="grid-area: u" data-action="up">▲</div>
+            <div class="btn" style="grid-area: l" data-action="left">◀</div>
+            <div class="btn" style="grid-area: d" data-action="down">▼</div>
+            <div class="btn" style="grid-area: r" data-action="right">▶</div>
+        </div>
+        <div class="dash-btn" id="btn-dash" data-action="dash">⚡</div>
+    </div>
+
+    <script>
+        const Game = (() => {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            const CFG = {
+                grid: 18, baseTiles: 20, maxTiles: 60, speed: 110,
+                col: { head:'#00f2ff', body:'#0099aa', food:'#ff0055', gold:'#ffcc00', poison:'#00ff66', portal:'#b026ff', warn:'rgba(255,255,0,0.3)', kill:'rgba(255,0,0,0.8)' }
+            };
+
+            let s = {
+                run: false, tiles: 20, score: 0,
+                snake: [], vel: {x:1, y:0},
+                food: {}, poison: {}, portals: [], // 实体
+                monster: {x:-1, y:-1, alive:false, tick:0},
+                laser: { active:false, axis:'x', pos:0, phase:0, timer:0 }, // phase 0:none, 1:warn, 2:kill
+                inverted: false, invertTimer: null, // 中毒状态
+                stamina: 100, dashing: false,
+                q: [], // 输入队列
+                lastT: 0, accT: 0
+            };
+
+            let particles = [];
+
+            // --- 核心 ---
+            function start() {
+                s.tiles = CFG.baseTiles; resize();
+                let c = Math.floor(s.tiles/2);
+                s.snake = [{x:c, y:c}, {x:c-1, y:c}, {x:c-2, y:c}];
+                s.vel = {x:1, y:0}; s.score = 0; s.q = [];
+                s.run = true; s.stamina = 100;
+                s.monster = {x:-1, y:-1, alive:true, tick:0};
+                s.laser = {active:false, phase:0, timer:0};
+                s.portals = [];
+                resetEffect();
+                
+                UI.hide(); UI.hud();
+                spawnFood(); spawnPoison(); spawnPortals(); spawnMonster();
+
+                s.lastT = performance.now();
+                requestAnimationFrame(loop);
+            }
+
+            function loop(t) {
+                if(!s.run) return;
+                let dt = t - s.lastT; s.lastT = t; s.accT += dt;
+                
+                // 激光逻辑独立更新 (不受游戏暂停/Dash影响太多)
+                updateLaser(dt);
+
+                let speed = s.dashing ? CFG.speed/2.2 : CFG.speed;
+                while(s.accT >= speed) {
+                    update();
+                    s.accT -= speed;
+                }
+                
+                draw();
+                
+                // 体力恢复
+                if(s.dashing) { s.stamina = Math.max(0, s.stamina-2); if(s.stamina<=0) s.dashing=false; }
+                else s.stamina = Math.min(100, s.stamina+0.4);
+                UI.bar(s.stamina);
+                
+                requestAnimationFrame(loop);
+            }
+
+            // --- 逻辑 ---
+            function update() {
+                // 1. 输入处理 (含中毒反转逻辑)
+                if(s.q.length) {
+                    let dir = s.q.shift();
+                    let v = {x:0, y:0};
+                    if(dir==='l') v.x=-1; if(dir==='r') v.x=1; if(dir==='u') v.y=-1; if(dir==='d') v.y=1;
+                    
+                    if(s.inverted) { v.x = -v.x; v.y = -v.y; } // 反转
+                    
+                    // 防回头
+                    if(v.x !== -s.vel.x && v.y !== -s.vel.y) s.vel = v;
+                }
+
+                let head = {x: s.snake[0].x + s.vel.x, y: s.snake[0].y + s.vel.y};
+
+                // 2. 传送门检测 (在撞墙前检测)
+                let teleported = false;
+                for(let p of s.portals) {
+                    if(head.x === p.x && head.y === p.y) {
+                        // 传送到另一个
+                        let target = s.portals.find(pt => pt !== p);
+                        if(target) {
+                            head.x = target.x + s.vel.x; // 冲出传送门一步
+                            head.y = target.y + s.vel.y;
+                            createParticles(p.x, p.y, CFG.col.portal);
+                            createParticles(target.x, target.y, CFG.col.portal);
+                            teleported = true;
+                        }
+                    }
+                }
+
+                // 3. 碰撞检测
+                if(head.x<0 || head.x>=s.tiles || head.y<0 || head.y>=s.tiles) return over('迷失太空');
+                if(snakeHit(head, false)) return over('自噬');
+                if(checkLaserHit(head)) return over('被激光切断');
+
+                s.snake.unshift(head);
+
+                // 4. 食物
+                if(head.x===s.food.x && head.y===s.food.y) {
+                    let type = s.food.type;
+                    s.score += (type==='gold'?5:1);
+                    createParticles(head.x, head.y, type==='gold'?CFG.col.gold:CFG.col.food);
+                    if(type==='normal' && s.tiles<CFG.maxTiles) expand();
+                    spawnFood(); UI.hud();
+                    // 随机事件触发激光
+                    if(Math.random()<0.3) triggerLaser();
+                } else {
+                    s.snake.pop();
+                }
+
+                // 5. 毒药
+                if(head.x===s.poison.x && head.y===s.poison.y) {
+                    triggerInvert();
+                    spawnPoison();
+                }
+
+                // 6. 怪物 (简单追踪)
+                if(s.monster.alive) {
+                    s.monster.tick++;
+                    if(s.monster.tick > 3) {
+                        s.monster.tick = 0;
+                        let m = s.monster;
+                        let dx = head.x - m.x, dy = head.y - m.y;
+                        if(Math.abs(dx)>Math.abs(dy)) m.x += Math.sign(dx);
+                        else m.y += Math.sign(dy);
+                    }
+                    if(head.x===s.monster.x && head.y===s.monster.y) return over('被猎人捕获');
+                }
+                
+                updateParticles();
+            }
+
+            // --- 激光系统 ---
+            function triggerLaser() {
+                if(s.laser.phase !== 0) return; // 已经在发射中
+                s.laser.axis = Math.random()>0.5 ? 'x' : 'y'; // 横向或纵向
+                // 随机位置，但尽量靠近蛇头附近增加压迫感
+                let offset = Math.floor(Math.random()*10) - 5;
+                let center = s.laser.axis==='x' ? s.snake[0].y : s.snake[0].x;
+                s.laser.pos = Math.max(0, Math.min(s.tiles-1, center + offset));
+                
+                s.laser.phase = 1; // 预警
+                s.laser.timer = 2000; // 2秒预警
+                UI.alert('⚠️ LASER DETECTED ⚠️', 'yellow');
+            }
+
+            function updateLaser(dt) {
+                if(s.laser.phase === 0) return;
+                s.laser.timer -= dt;
+                if(s.laser.timer <= 0) {
+                    if(s.laser.phase === 1) {
+                        s.laser.phase = 2; // 发射
+                        s.laser.timer = 800; // 持续0.8秒
+                        UI.alert('⚡ FIRING! ⚡', 'red');
+                        canvas.classList.add('shake');
+                        // 立即检查是否切到蛇
+                        s.snake.forEach(seg => { if(checkLaserHit(seg)) over('被激光切断'); });
+                    } else {
+                        s.laser.phase = 0; // 结束
+                        UI.alert('', '');
+                        canvas.classList.remove('shake');
+                    }
+                }
+            }
+            
+            function checkLaserHit(pos) {
+                if(s.laser.phase !== 2) return false;
+                if(s.laser.axis === 'x' && pos.y === s.laser.pos) return true; // 横向激光切Y轴
+                if(s.laser.axis === 'y' && pos.x === s.laser.pos) return true; // 纵向激光切X轴
+                return false;
+            }
+
+            // --- 状态与效果 ---
+            function triggerInvert() {
+                s.inverted = true;
+                UI.alert('🤢 剧毒：方向反转! 🤢', '#00ff66');
+                if(s.invertTimer) clearTimeout(s.invertTimer);
+                s.invertTimer = setTimeout(() => {
+                    s.inverted = false;
+                    UI.alert('', '');
+                }, 5000);
+            }
+            function resetEffect() {
+                s.inverted = false; clearTimeout(s.invertTimer);
+                canvas.classList.remove('shake');
+                UI.alert('', '');
+            }
+
+            // --- 扩张 ---
+            function expand() {
+                s.tiles += 2; resize();
+                let fix = o => { o.x++; o.y++; };
+                s.snake.forEach(fix); fix(s.food); fix(s.poison); fix(s.monster);
+                s.portals.forEach(fix);
+                // 激光位置修正
+                s.laser.pos++;
+            }
+
+            // --- 生成 ---
+            function spawnFood() { s.food = getEmpty(); s.food.type = Math.random()<0.1?'gold':'normal'; }
+            function spawnPoison() { s.poison = getEmpty(); }
+            function spawnPortals() {
+                s.portals = [getEmpty(), getEmpty()];
+                // 确保不要太近
+                while(Math.abs(s.portals[0].x - s.portals[1].x) + Math.abs(s.portals[0].y - s.portals[1].y) < 5) {
+                    s.portals[1] = getEmpty();
+                }
+            }
+            function spawnMonster() { s.monster.x=1; s.monster.y=1; s.monster.alive=true; } // 简化生成
+            function getEmpty() {
+                let p, ok;
+                do {
+                    p = {x:Math.floor(Math.random()*s.tiles), y:Math.floor(Math.random()*s.tiles)};
+                    ok = !snakeHit(p) && !(s.monster.x===p.x && s.monster.y===p.y);
+                } while(!ok);
+                return p;
+            }
+            function snakeHit(p, ignoreHead=true) {
+                return s.snake.some((seg, i) => (ignoreHead?i!==0:true) && seg.x===p.x && seg.y===p.y);
+            }
+
+            // --- 渲染 ---
+            function draw() {
+                // 背景与激光绘制
+                ctx.fillStyle = '#0e0e14';
+                ctx.fillRect(0,0,canvas.width,canvas.height);
+
+                // 绘制激光
+                if(s.laser.phase !== 0) {
+                    let isKill = s.laser.phase === 2;
+                    ctx.fillStyle = isKill ? CFG.col.kill : CFG.col.warn;
+                    let size = isKill ? CFG.grid : 2; // 警告细线，杀伤粗线
+                    let posPx = s.laser.pos * CFG.grid + (isKill ? 0 : CFG.grid/2 - 1);
+                    
+                    if(s.laser.axis === 'x') ctx.fillRect(0, posPx, canvas.width, size);
+                    else ctx.fillRect(posPx, 0, size, canvas.height);
+                }
+
+                // 实体绘制
+                drawItem(s.food, s.food.type==='gold'?CFG.col.gold:CFG.col.food, true);
+                drawItem(s.poison, CFG.col.poison, false);
+                s.portals.forEach(p => drawItem(p, CFG.col.portal, true));
+                
+                if(s.monster.alive) drawItem(s.monster, CFG.col.body, false); // 简化怪物
+
+                // 蛇
+                s.snake.forEach((seg, i) => {
+                    ctx.fillStyle = i===0 ? (s.inverted ? CFG.col.poison : CFG.col.head) : CFG.col.body;
+                    ctx.fillRect(seg.x*CFG.grid, seg.y*CFG.grid, CFG.grid-1, CFG.grid-1);
+                });
+
+                // 粒子
+                particles.forEach(p => {
+                    ctx.fillStyle=p.c; ctx.globalAlpha=p.l; ctx.fillRect(p.x,p.y,p.s,p.s);
+                }); ctx.globalAlpha=1;
+            }
+
+            function drawItem(o, c, glow) {
+                ctx.fillStyle = c;
+                if(glow) { ctx.shadowBlur=10; ctx.shadowColor=c; }
+                ctx.fillRect(o.x*CFG.grid+2, o.y*CFG.grid+2, CFG.grid-4, CFG.grid-4);
+                ctx.shadowBlur=0;
+            }
+            
+            function createParticles(x,y,c) {
+                let px=x*CFG.grid+9, py=y*CFG.grid+9;
+                for(let i=0; i<6; i++) particles.push({x:px, y:py, vx:(Math.random()-.5)*10, vy:(Math.random()-.5)*10, l:1, c:c, s:Math.random()*4});
+            }
+            function updateParticles() {
+                for(let i=particles.length-1; i>=0; i--) {
+                    let p=particles[i]; p.x+=p.vx; p.y+=p.vy; p.l-=0.1;
+                    if(p.l<=0) particles.splice(i,1);
+                }
+            }
+
+            function resize() { canvas.width=s.tiles*CFG.grid; canvas.height=s.tiles*CFG.grid; }
+            function over(msg) {
+                s.run = false;
+                document.getElementById('death-reason').innerText = msg;
+                document.getElementById('final-score').innerText = s.score;
+                UI.show('over-panel');
+            }
+
+            return { start, input:(d)=>s.q.push(d), dash:(on)=>s.dashing=on };
+        })();
+
+        const UI = {
+            hud: () => {
+                document.getElementById('score-val').innerText = Game.score || 0;
+            },
+            bar: (v) => document.getElementById('stamina-bar').style.transform = `scaleX(${v/100})`,
+            alert: (txt, col) => {
+                let el = document.getElementById('alert-box');
+                el.innerText = txt; el.style.color = col || 'white';
+                el.style.textShadow = `0 0 10px ${col||'red'}`;
+                el.className = txt ? 'visible' : '';
+            },
+            show: (id) => {
+                document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+                document.getElementById(id).classList.add('active');
+            },
+            hide: () => document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'))
+        };
+
+        // Inputs
+        window.addEventListener('keydown', e => {
+            if(e.key.startsWith('Arrow')) Game.input(e.key.replace('Arrow','').toLowerCase()[0]);
+            if(e.code==='Space') Game.dash(true);
+        });
+        window.addEventListener('keyup', e => { if(e.code==='Space') Game.dash(false); });
+
+        ['up','down','left','right'].forEach(d => {
+            let btn = document.querySelector(`[data-action="${d}"]`);
+            btn.addEventListener('touchstart', (e)=>{e.preventDefault(); Game.input(d[0]);});
+            btn.addEventListener('mousedown', (e)=>{e.preventDefault(); Game.input(d[0]);});
+        });
+        let db = document.getElementById('btn-dash');
+        db.addEventListener('touchstart', (e)=>{e.preventDefault(); Game.dash(true);});
+        db.addEventListener('touchend', (e)=>{e.preventDefault(); Game.dash(false);});
+        db.addEventListener('mousedown', (e)=>{e.preventDefault(); Game.dash(true);});
+        db.addEventListener('mouseup', (e)=>{e.preventDefault(); Game.dash(false);});
+
+    </script>
+</body>
+</html>
